@@ -1,0 +1,18 @@
+# ---- 数据与生成产物（README: artifacts 不入库，仅两个汇总文件提交）----
+data/
+models/
+artifacts/*
+!artifacts/user_split.csv
+!artifacts/results_grid.csv
+
+# ---- Python ----
+.venv*/
+venv/
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+
+# ---- OS / 编辑器 ----
+Thumbs.db
+desktop.ini
+.DS_Store

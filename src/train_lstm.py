@@ -57,13 +57,19 @@ def train():
     Xdv, _, _ = norm(data["dev"]["X"].astype(np.float32), mu, sd)
 
     class LSTMNet(nn.Module):
+        # 兼容性说明：Windows + NVIDIA 555.99 驱动下，cuDNN 的 LSTM dropout 内核会在进程退出时
+        # 触发 0xC0000409（训练本身正常，模型也保存成功）。这里拆成两层单层 LSTM + 显式 Dropout，
+        # 与 num_layers=2, dropout=0.2 数学等价，且退出码正常。
         def __init__(self):
             super().__init__()
-            self.lstm = nn.LSTM(DIM, 64, num_layers=2, batch_first=True,
-                                bidirectional=False, dropout=0.2)
+            self.lstm1 = nn.LSTM(DIM, 64, batch_first=True)
+            self.drop = nn.Dropout(0.2)
+            self.lstm2 = nn.LSTM(64, 64, batch_first=True)
             self.head = nn.Linear(64, len(C.MODES))
         def forward(self, x, mask):
-            out, _ = self.lstm(x)
+            out, _ = self.lstm1(x)
+            out = self.drop(out)
+            out, _ = self.lstm2(out)
             idx = mask.sum(1).clamp(min=1) - 1
             return self.head(out[torch.arange(len(x)), idx])
 
