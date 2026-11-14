@@ -11,15 +11,10 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import config as C
 
-rng = np.random.default_rng(C.SEED)
 
-
-def main():
-    segs = pd.read_csv(C.ARTIFACTS / "segments.csv")
-    users = np.array(sorted(segs.user_id.unique()))
-    y_user = segs.groupby("user_id")["label"].agg(lambda s: s.value_counts().idxmax()).reindex(users)
-
-    # 贪心分层：轮流把每个用户放入当前人数最少且该用户主导类占比最低的 split
+def greedy_assign(segs, users, y_user, seed):
+    """贪心分层：轮流把每个用户放入当前人数最少且该用户主导类占比最低的 split。"""
+    rng = np.random.default_rng(seed)
     counts = {"train": 0, "dev": 0, "test": 0}
     class_counts = {s: pd.Series(0, index=C.MODES) for s in counts}
     quota = {"train": C.SPLIT_RATIOS[0], "dev": C.SPLIT_RATIOS[1], "test": C.SPLIT_RATIOS[2]}
@@ -38,13 +33,45 @@ def main():
         assign[u] = best
         counts[best] += n_seg
         class_counts[best][y_user[u]] += n_seg
+    return assign
 
-    out = pd.DataFrame({"user_id": users, "split": [assign[u] for u in users]})
+
+def split_class_table(segs, out):
+    """每个 split × 类别的段数矩阵，用于验证三个 split 都含全部 7 类。"""
+    d = segs.merge(out, on="user_id")
+    return d.pivot_table(index="split", columns="label", values="segment_id",
+                         aggfunc="count", fill_value=0).reindex(index=("train", "dev", "test"),
+                                                                columns=C.MODES, fill_value=0)
+
+
+def main():
+    segs = pd.read_csv(C.ARTIFACTS / "segments.csv")
+    users = np.array(sorted(segs.user_id.unique()))
+    y_user = segs.groupby("user_id")["label"].agg(lambda s: s.value_counts().idxmax()).reindex(users)
+
+    # 固定 seed；若某次划分不满足「每个 split 都含全部 7 类」，换 seed 重试。
+    # 重试序列由 C.SEED 决定，整个过程仍完全可复现。
+    MAX_TRIES = 200
+    for attempt in range(MAX_TRIES):
+        seed = C.SEED + attempt
+        assign = greedy_assign(segs, users, y_user, seed)
+        out = pd.DataFrame({"user_id": users, "split": [assign[u] for u in users]})
+        table = split_class_table(segs, out)
+        missing = (table == 0).any(axis=None)   # True 表示某 split 缺某类
+        if not missing:
+            break
+    else:
+        bad = (table == 0).stack()
+        raise SystemExit(f"无法找到满足「三个 split 都含 7 类」的划分（seed={C.SEED}..{C.SEED + MAX_TRIES}）。"
+                         f"缺类情况：\n{bad[bad].index.tolist()}\n请调整过滤阈值或分层策略。")
+
     out.to_csv(C.ARTIFACTS / "user_split.csv", index=False)
+    print(f"split 满足 7 类全覆盖（seed={seed}，尝试第 {attempt + 1} 次成功）\n")
     for s in ("train", "dev", "test"):
         u_s = out.loc[out.split == s, "user_id"]
         d = segs[segs.user_id.isin(u_s)]
         print(f"{s}: users={len(u_s)} segments={len(d)}\n", d.label.value_counts(), "\n")
+    print("per-split class table:\n", table)
 
 
 if __name__ == "__main__":

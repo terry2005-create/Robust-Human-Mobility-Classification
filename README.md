@@ -34,7 +34,25 @@ python src/check_env.py      # 各库版本 + CUDA 是否可用 + 一次 LSTM �
 ## 分工
 | 成员 | 部分 | 脚本 |
 |---|---|---|
-| A | 数据与划分 | build_segments.py, make_split.py |
+| A | 数据与划分 | build_segments.py, make_split.py, eda.py |
 | B | 特征与统计基线 | features.py, train_baselines.py |
 | C | 序列模型与扰动 | train_lstm.py, perturb.py |
 | D | 评估与可视化 | evaluate.py |
+
+## Part A 运行说明（数据管线 + 用户级划分 + EDA）
+输入：GeoLife Trajectories 1.3 解压到 `data/Geolife Trajectories 1.3/Data/`（约 1.6 GB，
+不入库；`.gitignore` 已忽略 `data/`）。
+
+```powershell
+python src/build_segments.py   # ~5-10 分钟：解析 .plt + labels.txt 对齐 + 过滤 → artifacts/segments.csv, points.csv
+python src/make_split.py       # 秒级：60/20/20 用户级分层划分，强制校验每个 split 含全部 7 类 → artifacts/user_split.csv
+python src/eda.py              # ~1 分钟：EDA 三组图 → figures/eda_*.png
+```
+
+- **过滤规则**（`config.py` 常量，Proposal 1.3）：时长 ≥ 120 s、原始点数 ≥ 20、120 s 子采样后
+  仍 ≥ 10 点、轨迹长度 ≥ 100 m、瞬时速度 ≤ 200 km/h；只保留 7 类（`config.MODES`），
+  airplane / run / motorcycle 等罕见类排除。
+- **划分**：按用户主导类别贪心分层（seed=42 起，自动重试直到三个 split 都含 7 类），
+  `user_split.csv` 已提交进仓库，B/C/D 直接读取即可复现同一划分。
+- `segments.csv`、`points.csv` 体量大（GB 级点表），不入库；需要时跑
+  `build_segments.py` 重新生成，或找 A 直接拷贝 `artifacts/`。

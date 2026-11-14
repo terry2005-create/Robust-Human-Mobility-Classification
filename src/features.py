@@ -44,9 +44,12 @@ def main():
     segs = segs.merge(split, on="user_id")
 
     feats = pts.groupby("segment_id").apply(segment_features).apply(pd.Series)
-    df = segs.set_index("segment_id").join(feats)
+    # duration_s / length_m 与 segments.csv 重复（且数值一致），join 前去重避免列冲突
+    dup = ["duration_s", "length_m"]
+    df = segs.set_index("segment_id").join(feats.drop(columns=dup))
+    cols = ["user_id", "label"] + dup + [c for c in feats.columns if c not in dup]
     for s in ("train", "dev", "test"):
-        out = df[df.split == s][["user_id", "label"] + list(feats.columns)]
+        out = df[df.split == s][cols]
         out.index.name = "segment_id"
         out.to_csv(C.ARTIFACTS / f"features_{s}.csv")
         print(f"features_{s}.csv: {len(out)} rows, {out.isna().sum().sum()} NaN")
