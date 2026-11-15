@@ -6,6 +6,8 @@ artifacts/*
 !artifacts/results_grid.csv
 !artifacts/results_lstm.csv
 !artifacts/results_lstm_legacy.csv
+!artifacts/results_lstm_3seed.csv
+!artifacts/results_lstm_ensemble.csv
 
 # ---- Python ----
 .venv*/

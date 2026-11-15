@@ -1,11 +1,14 @@
 # -*- coding: utf-8 -*-
 """Part C — 用训练好的 LSTM 对 clean test 与 perturbed/ 下所有条件做预测。
 
+支持多种子集成：--ckpt a.pt,b.pt,c.pt 时对 softmax 概率取平均（通常比单模型稳 1–3 个点）。
+
 产出（INTERFACE §7）：
   artifacts/pred_lstm_<condition>.csv    每段 segment_id / y_true / y_pred
   artifacts/results_lstm.csv             每条件 macro-F1 / accuracy
 用法：
-  python src/predict_lstm.py --ckpt models/lstm_even.pt
+  python src/predict_lstm.py --ckpt models/lstm_inv_s42.pt
+  python src/predict_lstm.py --ckpt models/lstm_inv_s42.pt,models/lstm_inv_s7.pt,models/lstm_inv_s13.pt
 """
 import argparse
 import re
@@ -17,7 +20,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import config as C
-from train_lstm import build_sequences, predict
+from train_lstm import LSTMNet, build_sequences
 
 PATTERN = re.compile(r"points_test_(?P<itag>orig|s\d+)_n(?P<sigma>\d+)(?P<extra>.*)\.csv")
 
@@ -36,21 +39,42 @@ def parse_condition(name: str) -> dict:
     return cond
 
 
+def predict_proba(models, X, mask, device, batch=512):
+    import torch
+    total = None
+    with torch.no_grad():
+        for model in models:
+            outs = []
+            for i in range(0, len(X), batch):
+                xb = torch.from_numpy(X[i:i + batch]).to(device)
+                mb = torch.from_numpy(mask[i:i + batch]).to(device)
+                outs.append(torch.softmax(model(xb, mb), dim=1).cpu().numpy())
+            p = np.concatenate(outs) if outs else np.zeros((0, len(C.MODES)), dtype=np.float32)
+            total = p if total is None else total + p
+    return total / max(len(models), 1)
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--ckpt", default="models/lstm_even.pt")
+    ap.add_argument("--ckpt", default="models/lstm_even_w.pt",
+                    help="逗号分隔的多个 checkpoint 表示集成")
     ap.add_argument("--only", default=None, help="只跑匹配该正则的条件（调试用）")
     args = ap.parse_args()
 
     import torch
-    ckpt = torch.load(C.ROOT / args.ckpt, map_location="cpu", weights_only=False)
-    cfg = ckpt["config"]
-    mu, sd = ckpt["mu"], ckpt["sd"]
-    model = __import__("train_lstm").LSTMNet()
-    model.load_state_dict(ckpt["state"])
+    paths = [p.strip() for p in args.ckpt.split(",") if p.strip()]
+    ckpts = [torch.load(C.ROOT / p, map_location="cpu", weights_only=False) for p in paths]
+    cfg = ckpts[0]["config"]
+    mu, sd = np.asarray(ckpts[0]["mu"], dtype=np.float32), np.asarray(ckpts[0]["sd"], dtype=np.float32)
     device = C.DEVICE if torch.cuda.is_available() else "cpu"
-    model.to(device).eval()
-    print(f"ckpt={args.ckpt}  resample={cfg['resample']}  L={cfg['seq_len']}  device={device}")
+
+    models = []
+    for ck in ckpts:
+        m = LSTMNet()
+        m.load_state_dict(ck["state"])
+        models.append(m.to(device).eval())
+    print(f"{len(models)} 个模型集成: {[Path(p).name for p in paths]}")
+    print(f"resample={cfg['resample']}  L={cfg['seq_len']}  channels={cfg.get('channels')}  device={device}")
 
     segs = pd.read_csv(C.ARTIFACTS / "segments.csv").set_index("segment_id")
     files = sorted(f for f in (C.ARTIFACTS / "perturbed").glob("*.csv") if PATTERN.match(f.name))
@@ -65,7 +89,8 @@ def main():
         ids = np.sort(pts.segment_id.unique())
         X, mask, n_steps = build_sequences(pts, ids, cfg["resample"])
         Xn = ((X - mu) / sd).astype(np.float32)
-        pred = predict(model, Xn, mask, device)
+        proba = predict_proba(models, Xn, mask, device)
+        pred = proba.argmax(1) if len(proba) else np.zeros(0, dtype=int)
 
         orig = pts.drop_duplicates("segment_id").set_index("segment_id").orig_segment_id
         y_true = np.array([C.MODES.index(segs.loc[orig[sid], "label"]) for sid in ids])

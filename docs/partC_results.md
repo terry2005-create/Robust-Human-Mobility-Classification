@@ -12,9 +12,9 @@
    `Δheading/Δt` 缩小约 27 倍，导致模型在 30 s / 120 s 条件下输入严重越界。
    实测 macro-F1 从 clean 的 **0.443** 崩到 30 s 的 **0.127**、120 s 的 **0.034**。
 3. **修复**：把通道换成采样不变的 `[speed, turn_per_step, accel]`，重训后 test macro-F1 回到
-   **0.513**，且 120 s 仍有 **0.337**（相对退化 −34%，平缓），见 §4.3。
+   **0.468 ± 0.039**（3 个随机种子），且 120 s 仍有 **0.316 ± 0.038**（相对退化约 −32%，平缓），见 §4.3。
 4. 绝对精度上，LSTM 低于 Part B 的树模型（B 的 dev clean：RF 0.682 / XGB 0.693；
-   C 的 dev clean：v1 0.476 / v2 0.498）。原因见 §5，限制见 §6。
+   C 的 dev clean：v1 0.476 / v2 0.480 ± 0.023）。原因见 §5，限制见 §6。
 
 ## 1. 输入与清洗（与 Part B 对齐）
 
@@ -62,9 +62,11 @@ speed 基本稳定（14→17），另外两个通道漂移 1–2 个数量级—
 
 - 模型：2 个单层 LSTM（hidden=64）中间夹 `Dropout(0.2)` + 线性头（见 §6 的驱动兼容说明）；
 - 损失：交叉熵，类别权重 `N/(7·n_c)` 且上限 10（train 类只有 39 段，权重 10）；
-- 优化器：Adam（lr 7e-4）+ `ReduceLROnPlateau`，batch 128，早停 patience 10，按 dev macro-F1 选最优；
+- 优化器：Adam（lr 7e-4）+ `ReduceLROnPlateau`，batch 64，最多 25 epoch，早停 patience 10，
+  按 dev macro-F1 选最优；
+- **随机种子**：42 / 7 / 13 各训一次（`--seed`），报告一律给 **均值 ± 标准差**，避免挑种子；
 - 设备：RTX 3050 4GB。**注意**：本机 GPU 被 OEM/驱动锁在 210 MHz（正常 2100 MHz，功率 8 W），
-  每个 epoch 需 20–250 s，比正常慢约 10 倍，这是训练耗时长的唯一原因。
+  每个 epoch 需 7–75 s 不等，比正常慢约 10 倍，这是训练耗时长的唯一原因。
 
 ## 4. 结果
 
@@ -95,34 +97,40 @@ car/taxi/subway 三类几乎不可分——它们的速度分布高度重叠，�
 
 ### 4.3 v2（采样不变通道）结果
 
-修复通道后重训（15 epoch，batch 32，其余同 §3）：
+修复通道后重训 3 个随机种子（42 / 7 / 13，25 epoch，batch 64，其余同 §3）：
 
-| split | macro-F1 | accuracy |
-|---|---|---|
-| dev | 0.4976 | 0.7308 |
-| test | **0.5134** | **0.8104** |
+| seed | dev macro-F1 | test macro-F1 | test acc |
+|---|---|---|---|
+| 42 | 0.5064 | 0.5103 | 0.7991 |
+| 7 | 0.4705 | 0.4620 | 0.7143 |
+| 13 | 0.4642 | 0.4325 | 0.7247 |
+| **均值 ± 标准差** | **0.480 ± 0.023** | **0.468 ± 0.039** | — |
 
-per-class（test）：walk 0.904、bike 0.885、bus 0.768、taxi 0.419、train 0.308、car 0.208、subway 0.103。
-对比 v1，taxi（0.029→0.419）、bike（0.733→0.885）、bus（0.604→0.768）提升最大。
+> 种子间 test 波动 ±0.04，与 P5（train 类 dev 只有 2 段）一致；因此下面所有应力测试数字
+> 都是 **3 个种子的均值 ± 标准差**，不挑最好的种子。
+> 另外，三种子 softmax 集成在 clean 上为 0.494、120 s 为 0.317（`results_lstm_ensemble.csv`），
+> 与单种子均值接近，说明曲线不是某个种子偶然造成的。
 
-**29 个条件（`artifacts/results_lstm.csv`）**：
+**29 个条件（`artifacts/results_lstm_3seed.csv`，mean ± std）**：
 
 | 采样间隔 | noise 0 | noise 5 | noise 10 | noise 20 | noise 50 |
 |---|---|---|---|---|---|
-| orig | **0.513** | 0.387 | 0.263 | 0.152 | 0.028 |
-| 10 s | 0.473 | 0.455 | 0.429 | 0.320 | 0.264 |
-| 30 s | 0.426 | 0.420 | 0.416 | 0.402 | 0.285 |
-| 60 s | 0.381 | 0.369 | 0.373 | 0.386 | 0.375 |
-| 120 s | 0.337 | 0.343 | 0.351 | 0.356 | 0.342 |
+| orig | **0.468 ± 0.039** | 0.324 ± 0.051 | 0.196 ± 0.062 | 0.108 ± 0.053 | 0.034 ± 0.012 |
+| 10 s | 0.467 ± 0.023 | 0.445 ± 0.024 | 0.417 ± 0.049 | 0.361 ± 0.114 | 0.158 ± 0.114 |
+| 30 s | 0.429 ± 0.037 | 0.422 ± 0.035 | 0.412 ± 0.044 | 0.397 ± 0.055 | 0.321 ± 0.102 |
+| 60 s | 0.391 ± 0.025 | 0.389 ± 0.020 | 0.391 ± 0.020 | 0.387 ± 0.029 | 0.352 ± 0.043 |
+| 120 s | 0.316 ± 0.038 | 0.317 ± 0.035 | 0.315 ± 0.034 | 0.312 ± 0.036 | 0.303 ± 0.037 |
 
-30 s 档附加扰动：drop10% 0.419、drop20% 0.422、drop30% 0.422、outlier 0.421（基准 0.426）。
+30 s 档附加扰动：drop10% 0.421 ± 0.032、drop20% 0.425 ± 0.037、drop30% 0.417 ± 0.032、
+outlier 0.426 ± 0.034（基准 0.429 ± 0.037）。
 
 **怎么读这张表**：
 
-- 采样从 orig 降到 120 s，F1 从 0.513 降到 0.337（相对 −34%），是**平缓退化**而不是崩溃；
-- 噪声在密集采样时杀伤最大（orig 下 σ=50 m 掉到 0.028，因为步长本身只有 ~9 m，50 m 噪声直接毁掉轨迹形状）；
-  采样越稀，单步位移越大，噪声相对影响反而变小（120 s 下 σ=50 m 仍有 0.342）；
-- 丢点与离群点影响很小（0.426 → 0.419/0.421），说明模型对“点缺失”不敏感，对“位置误差”敏感。
+- 采样从 orig 降到 120 s，F1 从 0.468 降到 0.316（相对 −32%），**单调、平缓退化**，不是崩溃；
+- 噪声在密集采样时杀伤最大（orig 下 σ=50 m 掉到 0.034，因为步长本身只有 ~9 m，50 m 噪声直接毁掉轨迹形状）；
+  采样越稀，单步位移越大，噪声相对影响反而变小（120 s 下 σ=50 m 仍有 0.303，且方差很小）；
+- 丢点与离群点影响很小（0.429 → 0.417–0.426），说明模型对“点缺失”不敏感，对“位置误差”敏感；
+- 越粗的采样，种子间方差越小——说明短序列下的表现更稳定（也更接近信息上限）。
 
 这组结果回答了 Proposal 的核心问题：**在同样的应力条件下，序列模型能保持可用的判别力，但精度对定位噪声高度敏感**；
 与 B 的树模型相比是否“更抗噪”，要等 D 用同一批扰动点跑 RF/XGB 后才能下结论（见 §5）。
@@ -130,7 +138,7 @@ per-class（test）：walk 0.904、bike 0.885、bus 0.768、taxi 0.419、train 0
 ## 5. 与 Part B 的衔接
 
 B 的 clean dev 成绩（`notebooks/B_features_and_baselines.ipynb`）：RF macro-F1 0.6822、XGBoost 0.6929。
-C 的 LSTM dev 0.498（v2）。**两者不在同一量级**，但这不是 bug，而是本项目的真实结论之一：
+C 的 LSTM dev 0.480 ± 0.023（v2，3 seed）。**两者不在同一量级**，但这不是 bug，而是本项目的真实结论之一：
 
 - 数据集只有 40 个用户、6,958 段，其中 3 类（car/taxi/subway）高度混淆；
 - B 的 12 个统计特征里，duration / length / displacement / point_density 是强判别信息，
@@ -168,10 +176,17 @@ v2 已改为不变通道；**建议把 INTERFACE §5 升级为 v1.1**，否则 D
 ## 7. 复现命令
 
 ```powershell
-python src/train_lstm.py --resample even --weighted --epochs 40 --lr 7e-4   # 序列 + 训练
-python src/perturb.py                                                       # 29 个扰动条件
-python src/predict_lstm.py --ckpt models/lstm_even_w.pt                     # 逐条件预测
-python src/train_lstm.py --resample even --weighted --tag inv_w             # v2 通道版本
+# 1) 序列 + 训练（3 个种子）
+python src/train_lstm.py --resample even --weighted --epochs 25 --lr 7e-4 --batch-size 64 --seed 42 --tag inv_s42
+python src/train_lstm.py --resample even --weighted --epochs 25 --lr 7e-4 --batch-size 64 --seed 7  --tag inv_s7
+python src/train_lstm.py --resample even --weighted --epochs 25 --lr 7e-4 --batch-size 64 --seed 13 --tag inv_s13
+
+# 2) 29 个扰动条件
+python src/perturb.py
+
+# 3) 逐条件预测（单模型 / 三种子集成）
+python src/predict_lstm.py --ckpt models/lstm_inv_s42.pt
+python src/predict_lstm.py --ckpt models/lstm_inv_s42.pt,models/lstm_inv_s7.pt,models/lstm_inv_s13.pt
 ```
 
 产物：`artifacts/seq_{train,dev,test}.npz`、`models/lstm_*.pt`、`artifacts/perturbed/*.csv`、

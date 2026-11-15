@@ -203,16 +203,17 @@ def macro_f1(y_true, y_pred):
     return f1_score(y_true, y_pred, average="macro", zero_division=0)
 
 
-def train_model(data, weighted=False, epochs=40, patience=10, batch_size=128, lr=1e-3):
+def train_model(data, weighted=False, epochs=40, patience=10, batch_size=128, lr=1e-3, seed=None):
     import torch
     import torch.nn as nn
     from torch.utils.data import DataLoader, TensorDataset
 
+    seed = C.SEED if seed is None else seed
     device = C.DEVICE if torch.cuda.is_available() else "cpu"
-    torch.manual_seed(C.SEED)
+    torch.manual_seed(seed)
     if torch.cuda.is_available():
-        torch.cuda.manual_seed_all(C.SEED)
-    print(f"device={device}")
+        torch.cuda.manual_seed_all(seed)
+    print(f"device={device}  seed={seed}")
 
     Xtr, others, mu, sd = normalize(data["train"], {"dev": data["dev"], "test": data["test"]})
     Xdv = others["dev"]
@@ -230,7 +231,7 @@ def train_model(data, weighted=False, epochs=40, patience=10, batch_size=128, lr
     opt = torch.optim.Adam(model.parameters(), lr=lr)
     sched = torch.optim.lr_scheduler.ReduceLROnPlateau(opt, mode="max", factor=0.5, patience=3)
     lossf = nn.CrossEntropyLoss(weight=weights)
-    g = torch.Generator().manual_seed(C.SEED)
+    g = torch.Generator().manual_seed(seed)
     loader = DataLoader(TensorDataset(torch.from_numpy(Xtr), torch.from_numpy(data["train"]["mask"]),
                                       torch.from_numpy(data["train"]["y"])),
                         batch_size=batch_size, shuffle=True, generator=g)
@@ -311,20 +312,23 @@ def main():
     ap.add_argument("--epochs", type=int, default=40)
     ap.add_argument("--lr", type=float, default=7e-4)
     ap.add_argument("--batch-size", type=int, default=32)
+    ap.add_argument("--seed", type=int, default=C.SEED)
     ap.add_argument("--tag", default="")
     args = ap.parse_args()
 
-    print(f"resample={args.resample}  weighted={args.weighted}  L={L}  lr={args.lr}")
+    print(f"resample={args.resample}  weighted={args.weighted}  L={L}  lr={args.lr}  seed={args.seed}")
     data = build_all(args.resample)
     model, mu, sd, best, history, device = train_model(
-        data, weighted=args.weighted, epochs=args.epochs, lr=args.lr, batch_size=args.batch_size)
+        data, weighted=args.weighted, epochs=args.epochs, lr=args.lr,
+        batch_size=args.batch_size, seed=args.seed)
 
     tag = args.tag or (args.resample + ("_w" if args.weighted else ""))
     C.MODELS.mkdir(parents=True, exist_ok=True)
     torch_save = {
         "state": best["state"], "mu": mu, "sd": sd,
         "config": {"seq_len": L, "resample": args.resample, "weighted": args.weighted,
-                   "channels": CHANNEL_VERSION, "hidden": 64, "dropout": 0.2, "modes": C.MODES},
+                   "channels": CHANNEL_VERSION, "hidden": 64, "dropout": 0.2,
+                   "seed": args.seed, "modes": C.MODES},
         "dev": {"macro_f1": best["f1"], "acc": best["acc"], "epoch": best["epoch"]},
     }
     import torch
@@ -344,6 +348,7 @@ def main():
         C.ARTIFACTS / "pred_lstm_test_orig_n0.csv", index=False)
 
     summary = {"tag": tag, "resample": args.resample, "weighted": args.weighted,
+               "seed": args.seed,
                "dev": {"macro_f1": dev_f1, "acc": dev_acc},
                "test": {"macro_f1": test_f1, "acc": test_acc},
                "best_epoch": best["epoch"]}

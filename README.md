@@ -62,9 +62,10 @@ python src/eda.py              # ~1 分钟：EDA 三组图 → figures/eda_*.png
 输入：A 的 `segments.csv` / `points.csv` / `user_split.csv`（放在 `artifacts/`）。
 
 ```powershell
-python src/train_lstm.py --resample even --weighted --epochs 40 --lr 7e-4   # seq_*.npz + models/lstm_even_w.pt
+python src/train_lstm.py --resample even --weighted --epochs 25 --lr 7e-4 --batch-size 64 --seed 42 --tag inv_s42
 python src/perturb.py                                                       # 29 个扰动条件 -> artifacts/perturbed/
-python src/predict_lstm.py --ckpt models/lstm_even_w.pt                     # pred_lstm_*.csv + results_lstm.csv
+python src/predict_lstm.py --ckpt models/lstm_inv_s42.pt                     # pred_lstm_*.csv + results_lstm.csv
+# 三种子集成：--ckpt models/lstm_inv_s42.pt,models/lstm_inv_s7.pt,models/lstm_inv_s13.pt
 ```
 
 - 清洗规则与 Part B **完全一致**（`|lat|<=90`、同一时间戳取 `idx` 最小点）。
