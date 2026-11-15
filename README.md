@@ -56,3 +56,28 @@ python src/eda.py              # ~1 分钟：EDA 三组图 → figures/eda_*.png
   `user_split.csv` 已提交进仓库，B/C/D 直接读取即可复现同一划分。
 - `segments.csv`、`points.csv` 体量大（GB 级点表），不入库；需要时跑
   `build_segments.py` 重新生成，或找 A 直接拷贝 `artifacts/`。
+
+## Part B 运行说明（统计特征 + Random Forest / XGBoost）
+
+在仓库根目录运行。将 A 同一批交付的 `segments.csv`、`points.csv` 和 `user_split.csv` 放入 `artifacts/`。只复跑 Part B 时，安装 `requirements.txt` 中的基础依赖即可。
+
+```powershell
+python src/features.py
+python src/train_baselines.py
+```
+
+- **统计特征**有 12 项。按段去掉越界 GPS 坐标和非有限的时间戳，同一时间戳保留 `idx` 最小的有效点。基于整理后的观测重算时长、距离、速度、加速度、航向、停留比例和点密度。观测不足时，无法计算的特征取 0。训练与 D 的扰动推理都调用 `src/features.py` 中的 `segment_features`。
+- **训练与选型**沿用 A 的用户划分。RF 使用 `balanced_subsample`。XGBoost 比较 4 组树数、深度和学习率组合，以 dev 的七类 Macro-F1 选型，同分时看 Accuracy。固定随机种子 42。
+- **D 的输入**是 `artifacts/features_test.csv` 和 `models/{rf,xgb}_clean.joblib`。模型按 `features.FEATS` 的顺序接收 12 列特征，`predict(X)` 输出原始交通方式标签。XGBoost 模型加载需使 `src/baseline_models.py` 可导入（例如直接运行 `python src/evaluate.py`）。使用仓库固定的 scikit-learn、XGBoost 和 joblib 版本。
+- **结果文件**包括 `baseline_dev_metrics.csv`、`baseline_dev_candidates.csv`、`baseline_dev_per_class.csv`、`baseline_feature_importance.csv` 和 `pred_{rf,xgb}_dev_orig_n0.csv`，均输出到 `artifacts/`。预测表为 dev 集，段编号沿用 A 的 `segment_id`。D 在扰动点表上按该条件重新计算特征，按 `orig_segment_id` 找真实标签。
+
+### 验证结果与交接
+
+| 模型 | dev Macro-F1 | dev Accuracy |
+|---|---:|---:|
+| Random Forest | 0.6822 | 0.8184 |
+| XGBoost（350 棵树、深度 5、学习率 0.05） | 0.6929 | 0.8222 |
+
+三份特征表分别为 4,228 / 1,575 / 1,155 段。两个模型均已从文件重新加载并完成 1,155 段原始测试轨迹的预测，用于核对 D 的接口。测试集由 D 统一评分。XGBoost 的 dev 优势约为 0.011 Macro-F1。两模型重要性最高的都是速度均值、中位数和标准差。
+
+本次使用 A 交付的 6,958 段。按 120 秒时间窗口重采样有 4,110 段少于 10 点，鲁棒性汇报需说明此批样本的覆盖情况。验证集仅有 2 段火车轨迹，解释逐类指标时同时报告样本数。详细核对和参数见 [Part B notebook](notebooks/B_features_and_baselines.ipynb)。
