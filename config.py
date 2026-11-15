@@ -28,6 +28,10 @@ MAX_SPEED_KMH = 200.0
 # ---------- 划分（Proposal Section 2） ----------
 SPLIT_RATIOS = (0.6, 0.2, 0.2)   # train / dev / test
 
+# ---------- Part C 序列（INTERFACE §5） ----------
+SEQ_LEN = 200                    # 统一序列长度（截断/填充）
+SEQ_RESAMPLE = "even"            # even=全段均匀取 SEQ_LEN 步；head=只取前 SEQ_LEN 步
+
 # ---------- 应力测试矩阵（Proposal Section 4） ----------
 SAMPLING_INTERVALS_S = [None, 10, 30, 60, 120]   # None = 原始采样
 NOISE_SIGMAS_M = [0, 5, 10, 20, 50]              # 高斯噪声标准差（米）

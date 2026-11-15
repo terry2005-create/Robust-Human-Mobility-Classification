@@ -56,3 +56,19 @@ python src/eda.py              # ~1 分钟：EDA 三组图 → figures/eda_*.png
   `user_split.csv` 已提交进仓库，B/C/D 直接读取即可复现同一划分。
 - `segments.csv`、`points.csv` 体量大（GB 级点表），不入库；需要时跑
   `build_segments.py` 重新生成，或找 A 直接拷贝 `artifacts/`。
+
+## Part C 运行说明（序列模型 + 扰动）
+
+输入：A 的 `segments.csv` / `points.csv` / `user_split.csv`（放在 `artifacts/`）。
+
+```powershell
+python src/train_lstm.py --resample even --weighted --epochs 40 --lr 7e-4   # seq_*.npz + models/lstm_even_w.pt
+python src/perturb.py                                                       # 29 个扰动条件 -> artifacts/perturbed/
+python src/predict_lstm.py --ckpt models/lstm_even_w.pt                     # pred_lstm_*.csv + results_lstm.csv
+```
+
+- 清洗规则与 Part B **完全一致**（`|lat|<=90`、同一时间戳取 `idx` 最小点）。
+- 序列通道用**采样不变**表示 `[speed, 每步转角, 加速度]`；不要用 `step_dist`（随采样间隔线性放大，
+  会让模型在 30/120 s 条件下崩溃，见 `docs/partC_results.md` §2.1）。
+- 结果与限制：`docs/partC_results.md`。
+- 本机 GPU 被锁在 210 MHz（OEM/驱动限制，功率 8 W），训练比正常慢约 10 倍；重启或换机器可能恢复。
