@@ -4,6 +4,11 @@ models/
 artifacts/*
 !artifacts/user_split.csv
 !artifacts/results_grid.csv
+!artifacts/results_lstm.csv
+!artifacts/results_lstm_legacy.csv
+!artifacts/results_lstm_3seed.csv
+!artifacts/results_lstm_ensemble.csv
+!artifacts/pred_lstm_*.csv
 
 # ---- Python ----
 .venv*/

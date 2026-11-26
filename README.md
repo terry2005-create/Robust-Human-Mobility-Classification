@@ -81,3 +81,19 @@ python src/train_baselines.py
 三份特征表分别为 4,228 / 1,575 / 1,155 段。两个模型均已从文件重新加载并完成 1,155 段原始测试轨迹的预测，用于核对 D 的接口。测试集由 D 统一评分。XGBoost 的 dev 优势约为 0.011 Macro-F1。两模型重要性最高的都是速度均值、中位数和标准差。
 
 本次使用 A 交付的 6,958 段。按 120 秒时间窗口重采样有 4,110 段少于 10 点，鲁棒性汇报需说明此批样本的覆盖情况。验证集仅有 2 段火车轨迹，解释逐类指标时同时报告样本数。详细核对和参数见 [Part B notebook](notebooks/B_features_and_baselines.ipynb)。
+## Part C 运行说明（序列模型 + 扰动）
+
+输入：A 的 `segments.csv` / `points.csv` / `user_split.csv`（放在 `artifacts/`）。
+
+```powershell
+python src/train_lstm.py --resample even --weighted --epochs 25 --lr 7e-4 --batch-size 64 --seed 42 --tag inv_s42
+python src/perturb.py                                                       # 29 个扰动条件 -> artifacts/perturbed/
+python src/predict_lstm.py --ckpt models/lstm_inv_s42.pt                     # pred_lstm_*.csv + results_lstm.csv
+# 三种子集成：--ckpt models/lstm_inv_s42.pt,models/lstm_inv_s7.pt,models/lstm_inv_s13.pt
+```
+
+- 清洗规则与 Part B **完全一致**（`|lat|<=90`、同一时间戳取 `idx` 最小点）。
+- 序列通道用**低漂移**表示 `[speed, 每步转角, 加速度]`（三者在 orig→120 s 下漂移 ≤1.7×）；
+  不要用 `step_dist`（随采样间隔线性放大 63×，会让模型在 30/120 s 条件下崩溃，见 `docs/partC_results.md` §2.1）。
+- 结果与限制：`docs/partC_results.md`。
+- 本机 GPU 被锁在 210 MHz（OEM/驱动限制，功率 8 W），训练比正常慢约 10 倍；重启或换机器可能恢复。
